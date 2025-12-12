@@ -1,117 +1,201 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
-import '../services/static_data_service.dart';
+import '../controllers/data_controller.dart';
 import '../utils/constants.dart';
 import '../widgets/connection_request_card.dart';
 
 class ConnectionRequestsScreen extends StatefulWidget {
+  const ConnectionRequestsScreen({super.key});
+
   @override
-  _ConnectionRequestsScreenState createState() => _ConnectionRequestsScreenState();
+  State<ConnectionRequestsScreen> createState() => _ConnectionRequestsScreenState();
 }
 
 class _ConnectionRequestsScreenState extends State<ConnectionRequestsScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  
+
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
   }
-  
+
   @override
   void dispose() {
     _tabController.dispose();
     super.dispose();
   }
-  
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Connections'),
-        automaticallyImplyLeading: false,
-        bottom: TabBar(
-          controller: _tabController,
-          labelColor: AppConstants.primaryColor,
-          unselectedLabelColor: AppConstants.textSecondary,
-          indicatorColor: AppConstants.primaryColor,
-          tabs: [
-            Tab(text: 'Incoming'),
-            Tab(text: 'Outgoing'),
+    return Consumer<DataController>(
+      builder: (context, dataController, child) {
+        if (dataController.isLoading) {
+          return const Center(
+            child: CircularProgressIndicator(
+              color: AppConstants.primaryColor,
+            ),
+          );
+        }
+
+        return Column(
+          children: [
+            _buildTabBar(dataController),
+            Expanded(
+              child: TabBarView(
+                controller: _tabController,
+                children: [
+                  _buildIncomingRequests(dataController),
+                  _buildOutgoingRequests(dataController),
+                ],
+              ),
+            ),
           ],
-        ),
+        );
+      },
+    );
+  }
+
+  Widget _buildTabBar(DataController dataController) {
+    return Container(
+      margin: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.grey[200],
+        borderRadius: BorderRadius.circular(AppConstants.borderRadius),
       ),
-      body: TabBarView(
+      child: TabBar(
         controller: _tabController,
-        children: [
-          _buildIncomingRequests(),
-          _buildOutgoingRequests(),
+        indicator: BoxDecoration(
+          color: AppConstants.primaryColor,
+          borderRadius: BorderRadius.circular(AppConstants.borderRadius),
+        ),
+        labelColor: Colors.white,
+        unselectedLabelColor: AppConstants.textSecondary,
+        labelStyle: const TextStyle(fontWeight: FontWeight.w600),
+        tabs: [
+          Tab(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text('Incoming'),
+                if (dataController.incomingRequests.isNotEmpty) ..[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: const BoxDecoration(
+                      color: Colors.red,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      '${dataController.incomingRequests.length}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Tab(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Text('Outgoing'),
+                if (dataController.outgoingRequests.isNotEmpty) ..[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.orange[400],
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      '${dataController.outgoingRequests.length}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
-  
-  Widget _buildIncomingRequests() {
-    return Consumer<StaticDataService>(
-      builder: (context, dataService, child) {
-        final incomingRequests = dataService.incomingRequests;
-        
-        if (incomingRequests.isEmpty) {
-          return _buildEmptyState(
-            icon: Icons.inbox,
-            title: 'No incoming requests',
-            subtitle: 'When investors or startups want to connect\nwith you, they\'ll appear here',
-          );
-        }
-        
-        return ListView.builder(
-          padding: AppConstants.defaultPadding,
-          itemCount: incomingRequests.length,
-          itemBuilder: (context, index) {
-            final request = incomingRequests[index];
-            return ConnectionRequestCard(
-              request: request,
-              onAccept: () => _handleAcceptRequest(request.id, dataService),
-              onDecline: () => _handleDeclineRequest(request.id, dataService),
-              isIncoming: true,
-            );
-          },
+
+  Widget _buildIncomingRequests(DataController dataController) {
+    final incomingRequests = dataController.incomingRequests;
+
+    if (incomingRequests.isEmpty) {
+      return _buildEmptyState(
+        icon: Icons.inbox_outlined,
+        title: 'No incoming requests',
+        subtitle: 'Connection requests from others will appear here',
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: incomingRequests.length,
+      itemBuilder: (context, index) {
+        final request = incomingRequests[index];
+        return ConnectionRequestCard(
+          request: request,
+          isIncoming: true,
+          onAccept: () => _showConfirmationDialog(
+            context,
+            'Accept Connection Request',
+            'Are you sure you want to accept this connection request from ${request.fromUser.name}?',
+            () => dataController.acceptConnectionRequest(request.id),
+          ),
+          onDecline: () => _showConfirmationDialog(
+            context,
+            'Decline Connection Request',
+            'Are you sure you want to decline this connection request from ${request.fromUser.name}?',
+            () => dataController.declineConnectionRequest(request.id),
+          ),
         );
       },
     );
   }
-  
-  Widget _buildOutgoingRequests() {
-    return Consumer<StaticDataService>(
-      builder: (context, dataService, child) {
-        final outgoingRequests = dataService.outgoingRequests;
-        
-        if (outgoingRequests.isEmpty) {
-          return _buildEmptyState(
-            icon: Icons.send,
-            title: 'No outgoing requests',
-            subtitle: 'Connection requests you send to others\nwill appear here',
-          );
-        }
-        
-        return ListView.builder(
-          padding: AppConstants.defaultPadding,
-          itemCount: outgoingRequests.length,
-          itemBuilder: (context, index) {
-            final request = outgoingRequests[index];
-            return ConnectionRequestCard(
-              request: request,
-              onCancel: () => _handleCancelRequest(request.id, dataService),
-              isIncoming: false,
-            );
-          },
+
+  Widget _buildOutgoingRequests(DataController dataController) {
+    final outgoingRequests = dataController.outgoingRequests;
+
+    if (outgoingRequests.isEmpty) {
+      return _buildEmptyState(
+        icon: Icons.send_outlined,
+        title: 'No outgoing requests',
+        subtitle: 'Connection requests you send will appear here',
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.all(16),
+      itemCount: outgoingRequests.length,
+      itemBuilder: (context, index) {
+        final request = outgoingRequests[index];
+        return ConnectionRequestCard(
+          request: request,
+          isIncoming: false,
+          onCancel: () => _showConfirmationDialog(
+            context,
+            'Cancel Connection Request',
+            'Are you sure you want to cancel your connection request to ${request.toUser.name}?',
+            () => dataController.declineConnectionRequest(request.id),
+          ),
         );
       },
     );
   }
-  
+
   Widget _buildEmptyState({
     required IconData icon,
     required String title,
@@ -123,132 +207,73 @@ class _ConnectionRequestsScreenState extends State<ConnectionRequestsScreen>
         children: [
           Icon(
             icon,
-            size: 80,
-            color: AppConstants.textSecondary.withOpacity(0.5),
+            size: 64,
+            color: Colors.grey[400],
           ),
-          SizedBox(height: 16),
+          const SizedBox(height: 16),
           Text(
             title,
             style: TextStyle(
               fontSize: 18,
-              fontWeight: FontWeight.w500,
-              color: AppConstants.textSecondary,
+              fontWeight: FontWeight.w600,
+              color: Colors.grey[600],
             ),
           ),
-          SizedBox(height: 8),
+          const SizedBox(height: 8),
           Text(
             subtitle,
-            textAlign: TextAlign.center,
             style: TextStyle(
-              color: AppConstants.textSecondary.withOpacity(0.7),
+              fontSize: 14,
+              color: Colors.grey[500],
             ),
-          ),
-          SizedBox(height: 24),
-          ElevatedButton.icon(
-            onPressed: () {
-              DefaultTabController.of(context).animateTo(0);
-            },
-            icon: Icon(Icons.explore),
-            label: Text('Discover Connections'),
+            textAlign: TextAlign.center,
           ),
         ],
       ),
     );
   }
-  
-  void _handleAcceptRequest(String requestId, StaticDataService dataService) {
+
+  void _showConfirmationDialog(
+    BuildContext context,
+    String title,
+    String content,
+    VoidCallback onConfirm,
+  ) {
     showDialog(
       context: context,
-      builder: (context) {
+      builder: (BuildContext context) {
         return AlertDialog(
-          title: Text('Accept Connection'),
-          content: Text('Are you sure you want to accept this connection request?'),
+          title: Text(title),
+          content: Text(content),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppConstants.borderRadius),
+          ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text('Cancel'),
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
             ),
             ElevatedButton(
               onPressed: () {
-                Navigator.pop(context);
-                dataService.acceptConnectionRequest(requestId);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Connection request accepted!'),
-                    backgroundColor: AppConstants.successColor,
-                  ),
-                );
+                onConfirm();
+                Navigator.of(context).pop();
+                _showSuccessSnackbar(context);
               },
-              child: Text('Accept'),
+              child: const Text('Confirm'),
             ),
           ],
         );
       },
     );
   }
-  
-  void _handleDeclineRequest(String requestId, StaticDataService dataService) {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text('Decline Connection'),
-          content: Text('Are you sure you want to decline this connection request?'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text('Cancel'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppConstants.errorColor,
-              ),
-              onPressed: () {
-                Navigator.pop(context);
-                dataService.declineConnectionRequest(requestId);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Connection request declined'),
-                    backgroundColor: AppConstants.errorColor,
-                  ),
-                );
-              },
-              child: Text('Decline'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-  
-  void _handleCancelRequest(String requestId, StaticDataService dataService) {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return AlertDialog(
-          title: Text('Cancel Request'),
-          content: Text('Are you sure you want to cancel this connection request?'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text('Keep Request'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppConstants.errorColor,
-              ),
-              onPressed: () {
-                Navigator.pop(context);
-                dataService.declineConnectionRequest(requestId);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Connection request cancelled')),
-                );
-              },
-              child: Text('Cancel Request'),
-            ),
-          ],
-        );
-      },
+
+  void _showSuccessSnackbar(BuildContext context) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Action completed successfully!'),
+        backgroundColor: AppConstants.primaryColor,
+        duration: Duration(seconds: 2),
+      ),
     );
   }
 }

@@ -1,140 +1,109 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
-import '../services/static_data_service.dart';
-import '../models/message.dart';
+import '../controllers/data_controller.dart';
 import '../utils/constants.dart';
 import '../widgets/message_bubble.dart';
+import '../models/conversation_model.dart';
+import '../models/message_model.dart' as msg;
 
 class MessagesScreen extends StatefulWidget {
+  const MessagesScreen({super.key});
+
   @override
-  _MessagesScreenState createState() => _MessagesScreenState();
+  State<MessagesScreen> createState() => _MessagesScreenState();
 }
 
 class _MessagesScreenState extends State<MessagesScreen> {
   final TextEditingController _searchController = TextEditingController();
+  ConversationModel? _selectedConversation;
   String _searchQuery = '';
-  Conversation? _selectedConversation;
-  final TextEditingController _messageController = TextEditingController();
-  final ScrollController _messageScrollController = ScrollController();
-  List<Message> _messages = [];
-  
+
   @override
   void dispose() {
     _searchController.dispose();
-    _messageController.dispose();
-    _messageScrollController.dispose();
     super.dispose();
   }
-  
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_selectedConversation == null ? 'Messages' : _selectedConversation!.participantName),
-        automaticallyImplyLeading: _selectedConversation != null,
-        leading: _selectedConversation != null
-            ? IconButton(
-                icon: Icon(Icons.arrow_back),
-                onPressed: () {
-                  setState(() {
-                    _selectedConversation = null;
-                    _messages.clear();
-                  });
-                },
-              )
-            : null,
-        actions: _selectedConversation != null
-            ? [
-                IconButton(
-                  icon: Icon(Icons.videocam),
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Video call feature coming soon!')),
-                    );
-                  },
-                ),
-                IconButton(
-                  icon: Icon(Icons.call),
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Voice call feature coming soon!')),
-                    );
-                  },
-                ),
-              ]
-            : null,
-      ),
-      body: _selectedConversation == null
-          ? _buildConversationsList()
-          : _buildMessageThread(),
-    );
-  }
-  
-  Widget _buildConversationsList() {
-    return Consumer<StaticDataService>(
-      builder: (context, dataService, child) {
-        final conversations = dataService.conversations.where((c) {
-          if (_searchQuery.isEmpty) return true;
-          return c.participantName.toLowerCase().contains(_searchQuery.toLowerCase());
-        }).toList();
-        
-        return Column(
-          children: [
-            Padding(
-              padding: AppConstants.defaultPadding,
-              child: TextField(
-                controller: _searchController,
-                decoration: InputDecoration(
-                  hintText: 'Search conversations...',
-                  prefixIcon: Icon(Icons.search),
-                  suffixIcon: _searchQuery.isNotEmpty
-                      ? IconButton(
-                          icon: Icon(Icons.clear),
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() {
-                              _searchQuery = '';
-                            });
-                          },
-                        )
-                      : null,
-                ),
-                onChanged: (value) {
-                  setState(() {
-                    _searchQuery = value;
-                  });
-                },
-              ),
+    return Consumer<DataController>(
+      builder: (context, dataController, child) {
+        if (dataController.isLoading) {
+          return const Center(
+            child: CircularProgressIndicator(
+              color: AppConstants.primaryColor,
             ),
-            Expanded(
-              child: conversations.isEmpty
-                  ? _buildEmptyState()
-                  : ListView.builder(
-                      itemCount: conversations.length,
-                      itemBuilder: (context, index) {
-                        final conversation = conversations[index];
-                        return _buildConversationTile(conversation);
-                      },
-                    ),
-            ),
-          ],
-        );
+          );
+        }
+
+        if (_selectedConversation != null) {
+          return _buildChatView(dataController);
+        }
+
+        return _buildConversationsList(dataController);
       },
     );
   }
-  
-  Widget _buildConversationTile(Conversation conversation) {
+
+  Widget _buildConversationsList(DataController dataController) {
+    final conversations = dataController.conversations
+        .where((conv) => conv.otherUser.name
+            .toLowerCase()
+            .contains(_searchQuery.toLowerCase()))
+        .toList();
+
+    return Column(
+      children: [
+        _buildSearchBar(),
+        Expanded(
+          child: conversations.isEmpty
+              ? _buildEmptyState()
+              : ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: conversations.length,
+                  itemBuilder: (context, index) {
+                    return _buildConversationTile(conversations[index]);
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSearchBar() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      child: TextField(
+        controller: _searchController,
+        onChanged: (value) {
+          setState(() {
+            _searchQuery = value;
+          });
+        },
+        decoration: InputDecoration(
+          hintText: 'Search conversations...',
+          prefixIcon: const Icon(Icons.search),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(AppConstants.borderRadius),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildConversationTile(ConversationModel conversation) {
     return Card(
-      margin: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
+        contentPadding: const EdgeInsets.all(12),
         leading: Stack(
           children: [
             CircleAvatar(
-              radius: 25,
-              backgroundImage: NetworkImage(conversation.participantImageUrl),
+              radius: 24,
+              backgroundImage: NetworkImage(conversation.otherUser.profileImage),
             ),
-            if (conversation.isOnline)
+            if (conversation.otherUser.isOnline)
               Positioned(
                 bottom: 0,
                 right: 0,
@@ -142,164 +111,227 @@ class _MessagesScreenState extends State<MessagesScreen> {
                   width: 12,
                   height: 12,
                   decoration: BoxDecoration(
-                    color: AppConstants.successColor,
+                    color: Colors.green,
+                    shape: BoxShape.circle,
                     border: Border.all(color: Colors.white, width: 2),
-                    borderRadius: BorderRadius.circular(6),
                   ),
                 ),
               ),
           ],
         ),
-        title: Text(
-          conversation.participantName,
-          style: TextStyle(
-            fontWeight: conversation.unreadCount > 0 ? FontWeight.w600 : FontWeight.normal,
-          ),
-        ),
-        subtitle: Text(
-          conversation.lastMessage.content,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: conversation.unreadCount > 0 ? AppConstants.textPrimary : AppConstants.textSecondary,
-          ),
-        ),
-        trailing: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+        title: Row(
           children: [
+            Expanded(
+              child: Text(
+                conversation.otherUser.name,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 16,
+                ),
+              ),
+            ),
+            if (conversation.unreadCount > 0)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: const BoxDecoration(
+                  color: AppConstants.primaryColor,
+                  shape: BoxShape.circle,
+                ),
+                child: Text(
+                  '${conversation.unreadCount}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 4),
             Text(
-              DateFormat('HH:mm').format(conversation.lastMessage.timestamp),
+              conversation.lastMessage?.content ?? 'No messages yet',
               style: TextStyle(
+                color: conversation.unreadCount > 0
+                    ? AppConstants.textPrimary
+                    : AppConstants.textSecondary,
+                fontWeight: conversation.unreadCount > 0
+                    ? FontWeight.w500
+                    : FontWeight.normal,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _formatTime(conversation.lastActivity),
+              style: const TextStyle(
                 color: AppConstants.textSecondary,
                 fontSize: 12,
               ),
             ),
-            if (conversation.unreadCount > 0) ...
-            [
-              SizedBox(height: 4),
-              Container(
-                padding: EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: AppConstants.primaryColor,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                constraints: BoxConstraints(
-                  minWidth: 20,
-                  minHeight: 20,
-                ),
-                child: Text(
-                  '${conversation.unreadCount}',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 12,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ],
           ],
         ),
         onTap: () {
           setState(() {
             _selectedConversation = conversation;
-            _loadMessages(conversation.id);
           });
         },
       ),
     );
   }
-  
-  Widget _buildMessageThread() {
+
+  Widget _buildChatView(DataController dataController) {
+    final messages = dataController
+        .getMessagesForConversation(_selectedConversation!.id);
+
     return Column(
       children: [
-        if (_selectedConversation!.isOnline)
-          Container(
-            padding: EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
+        _buildChatHeader(),
+        Expanded(
+          child: messages.isEmpty
+              ? _buildEmptyChatState()
+              : ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: messages.length,
+                  itemBuilder: (context, index) {
+                    final message = messages[index];
+                    final isMe = message.senderId == dataController.currentUser?.id;
+                    return MessageBubble(
+                      message: message,
+                      isMe: isMe,
+                    );
+                  },
+                ),
+        ),
+        _buildMessageInput(dataController),
+      ],
+    );
+  }
+
+  Widget _buildChatHeader() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(
+          bottom: BorderSide(color: AppConstants.dividerColor),
+        ),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: () {
+              setState(() {
+                _selectedConversation = null;
+              });
+            },
+            icon: const Icon(Icons.arrow_back),
+          ),
+          CircleAvatar(
+            radius: 20,
+            backgroundImage: NetworkImage(
+              _selectedConversation!.otherUser.profileImage,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: AppConstants.successColor,
-                    borderRadius: BorderRadius.circular(4),
+                Text(
+                  _selectedConversation!.otherUser.name,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                SizedBox(width: 6),
                 Text(
-                  'Online',
-                  style: TextStyle(
-                    color: AppConstants.successColor,
+                  _selectedConversation!.otherUser.isOnline
+                      ? 'Online'
+                      : 'Last seen ${_formatTime(_selectedConversation!.otherUser.lastSeen)}',
+                  style: const TextStyle(
                     fontSize: 12,
-                    fontWeight: FontWeight.w500,
+                    color: AppConstants.textSecondary,
                   ),
                 ),
               ],
             ),
           ),
-        Expanded(
-          child: _messages.isEmpty
-              ? Center(
-                  child: Text(
-                    'No messages yet. Start the conversation!',
-                    style: TextStyle(color: AppConstants.textSecondary),
-                  ),
-                )
-              : ListView.builder(
-                  controller: _messageScrollController,
-                  padding: EdgeInsets.all(16),
-                  itemCount: _messages.length,
-                  itemBuilder: (context, index) {
-                    final message = _messages[index];
-                    return MessageBubble(message: message);
-                  },
-                ),
-        ),
-        _buildMessageInput(),
-      ],
+          IconButton(
+            onPressed: () {},
+            icon: const Icon(Icons.videocam_outlined),
+          ),
+          IconButton(
+            onPressed: () {},
+            icon: const Icon(Icons.call_outlined),
+          ),
+        ],
+      ),
     );
   }
-  
-  Widget _buildMessageInput() {
+
+  Widget _buildMessageInput(DataController dataController) {
+    final messageController = TextEditingController();
+
     return Container(
-      padding: EdgeInsets.all(16),
-      decoration: BoxDecoration(
+      padding: const EdgeInsets.all(16),
+      decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(top: BorderSide(color: AppConstants.borderColor)),
+        border: Border(
+          top: BorderSide(color: AppConstants.dividerColor),
+        ),
       ),
       child: Row(
         children: [
           Expanded(
             child: TextField(
-              controller: _messageController,
+              controller: messageController,
               decoration: InputDecoration(
                 hintText: 'Type a message...',
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(24),
+                  borderSide: const BorderSide(color: AppConstants.dividerColor),
                 ),
-                contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
               ),
               maxLines: null,
-              textCapitalization: TextCapitalization.sentences,
             ),
           ),
-          SizedBox(width: 8),
+          const SizedBox(width: 8),
           Container(
-            decoration: BoxDecoration(
+            decoration: const BoxDecoration(
               color: AppConstants.primaryColor,
-              borderRadius: BorderRadius.circular(20),
+              shape: BoxShape.circle,
             ),
             child: IconButton(
-              icon: Icon(Icons.send, color: Colors.white),
-              onPressed: _sendMessage,
+              onPressed: () {
+                final content = messageController.text.trim();
+                if (content.isNotEmpty) {
+                  dataController.sendMessage(
+                    _selectedConversation!.id,
+                    content,
+                  );
+                  messageController.clear();
+                }
+              },
+              icon: const Icon(
+                Icons.send,
+                color: Colors.white,
+              ),
             ),
           ),
         ],
       ),
     );
   }
-  
+
   Widget _buildEmptyState() {
     return Center(
       child: Column(
@@ -307,102 +339,77 @@ class _MessagesScreenState extends State<MessagesScreen> {
         children: [
           Icon(
             Icons.message_outlined,
-            size: 80,
-            color: AppConstants.textSecondary.withOpacity(0.5),
+            size: 64,
+            color: Colors.grey[400],
           ),
-          SizedBox(height: 16),
+          const SizedBox(height: 16),
           Text(
-            'No messages yet',
+            'No conversations yet',
             style: TextStyle(
               fontSize: 18,
-              fontWeight: FontWeight.w500,
-              color: AppConstants.textSecondary,
+              fontWeight: FontWeight.w600,
+              color: Colors.grey[600],
             ),
           ),
-          SizedBox(height: 8),
+          const SizedBox(height: 8),
           Text(
-            'Start connecting with investors and startups\nto begin your conversations',
-            textAlign: TextAlign.center,
+            'Start connecting with investors and startups',
             style: TextStyle(
-              color: AppConstants.textSecondary.withOpacity(0.7),
+              fontSize: 14,
+              color: Colors.grey[500],
             ),
           ),
         ],
       ),
     );
   }
-  
-  void _loadMessages(String conversationId) {
-    final dataService = Provider.of<StaticDataService>(context, listen: false);
-    
-    _messages = [
-      Message(
-        id: '1',
-        senderId: _selectedConversation!.participantId,
-        receiverId: dataService.currentUser!.id,
-        content: 'Hi John! Thanks for connecting. I\'d love to discuss potential investment opportunities for GreenEnergy Solutions.',
-        timestamp: DateTime.now().subtract(Duration(hours: 2)),
-        isRead: true,
-        senderName: _selectedConversation!.participantName,
-        senderImageUrl: _selectedConversation!.participantImageUrl,
+
+  Widget _buildEmptyChatState() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            Icons.chat_bubble_outline,
+            size: 64,
+            color: Colors.grey[400],
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Start the conversation',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+              color: Colors.grey[600],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Send a message to begin chatting',
+            style: TextStyle(
+              fontSize: 14,
+              color: Colors.grey[500],
+            ),
+          ),
+        ],
       ),
-      Message(
-        id: '2',
-        senderId: dataService.currentUser!.id,
-        receiverId: _selectedConversation!.participantId,
-        content: 'Hello Michael! I\'m very interested in your sustainable energy solutions. Could you share more details about your current progress and funding goals?',
-        timestamp: DateTime.now().subtract(Duration(hours: 1, minutes: 30)),
-        isRead: true,
-        senderName: dataService.currentUser!.name,
-        senderImageUrl: dataService.currentUser!.profileImageUrl,
-      ),
-      Message(
-        id: '3',
-        senderId: _selectedConversation!.participantId,
-        receiverId: dataService.currentUser!.id,
-        content: _selectedConversation!.lastMessage.content,
-        timestamp: _selectedConversation!.lastMessage.timestamp,
-        isRead: false,
-        senderName: _selectedConversation!.participantName,
-        senderImageUrl: _selectedConversation!.participantImageUrl,
-      ),
-    ];
-  }
-  
-  void _sendMessage() {
-    final content = _messageController.text.trim();
-    if (content.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Please enter a message')),
-      );
-      return;
-    }
-    
-    final dataService = Provider.of<StaticDataService>(context, listen: false);
-    final newMessage = Message(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      senderId: dataService.currentUser!.id,
-      receiverId: _selectedConversation!.participantId,
-      content: content,
-      timestamp: DateTime.now(),
-      isRead: true,
-      senderName: dataService.currentUser!.name,
-      senderImageUrl: dataService.currentUser!.profileImageUrl,
     );
-    
-    setState(() {
-      _messages.add(newMessage);
-      _messageController.clear();
-    });
-    
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _messageScrollController.animateTo(
-        _messageScrollController.position.maxScrollExtent,
-        duration: Duration(milliseconds: 300),
-        curve: Curves.easeOut,
-      );
-    });
-    
-    dataService.sendMessage(_selectedConversation!.id, content);
+  }
+
+  String _formatTime(DateTime dateTime) {
+    final now = DateTime.now();
+    final difference = now.difference(dateTime);
+
+    if (difference.inMinutes < 1) {
+      return 'Just now';
+    } else if (difference.inHours < 1) {
+      return '${difference.inMinutes}m ago';
+    } else if (difference.inDays < 1) {
+      return '${difference.inHours}h ago';
+    } else if (difference.inDays < 7) {
+      return '${difference.inDays}d ago';
+    } else {
+      return DateFormat('MMM d').format(dateTime);
+    }
   }
 }
